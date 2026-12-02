@@ -1,6 +1,7 @@
 package user_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/nongpal/Palge-Backend/internal/apperr"
@@ -13,7 +14,7 @@ func TestUserUpdateName(t *testing.T) {
 	beforeVersion := input.Version
 
 	input.Name = "Page"
-	if err := model.Update(&input); err != nil {
+	if err := model.Update(context.Background(), &input); err != nil {
 		t.Fatalf("update user: %v", err)
 	}
 
@@ -71,7 +72,7 @@ func TestUserNotUpdate(t *testing.T) {
 	originalName := input.Name
 
 	input.Name = originalName
-	if err := model.Update(&input); err != nil {
+	if err := model.Update(context.Background(), &input); err != nil {
 		t.Fatalf("update user: %v", err)
 	}
 
@@ -110,7 +111,7 @@ func TestUserUpdateButEmailDuplicated(t *testing.T) {
 	beforeVersion := user2.Version
 
 	user2.Email = user1.Email
-	err := model2.Update(&user2)
+	err := model2.Update(context.Background(), &user2)
 	if !apperr.Is(err, apperr.CodeDuplicateEmail) {
 		t.Fatalf("update user with duplicate email: got %v, want %v", err, apperr.CodeDuplicateEmail)
 	}

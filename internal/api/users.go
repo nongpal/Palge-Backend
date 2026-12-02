@@ -128,7 +128,7 @@ func (app *Application) activateUserHandler(w http.ResponseWriter, r *http.Reque
 
 	user.Activated = true
 
-	if err := app.users.Update(user); err != nil {
+	if err := app.users.Update(r.Context(), user); err != nil {
 		app.writeError(w, r, err)
 		return
 	}
