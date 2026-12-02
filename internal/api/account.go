@@ -51,7 +51,7 @@ func (app *Application) createAccountHandler(w http.ResponseWriter, r *http.Requ
 }
 
 func (app *Application) listAccountHandler(w http.ResponseWriter, r *http.Request) {
-	accounts, err := app.accounts.GetAll(r.Context())
+	accounts, err := app.accounts.GetAllByUserID(r.Context(), app.contextGetUser(r).ID)
 	if err != nil {
 		app.writeError(w, r, err)
 		return

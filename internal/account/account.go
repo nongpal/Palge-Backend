@@ -107,14 +107,15 @@ func (m *Model) Get(ctx context.Context, id, user_id int64) (*Account, error) {
 	return account, nil
 }
 
-func (a *Model) GetAll(ctx context.Context) ([]*Account, error) {
+func (a *Model) GetAllByUserID(ctx context.Context, user_id int64) ([]*Account, error) {
 	query := `
 	SELECT id, user_id, balance
 	FROM accounts
+	WHERE user_id = $1
 	ORDER BY id ASC
 	`
 
-	rows, err := a.DB.QueryContext(ctx, query)
+	rows, err := a.DB.QueryContext(ctx, query, user_id)
 	if err != nil {
 		return nil, err
 	}
