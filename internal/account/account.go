@@ -107,14 +107,15 @@ func (m *Model) Get(ctx context.Context, id, user_id int64) (*Account, error) {
 	return account, nil
 }
 
-func (a *Model) GetAll(ctx context.Context) ([]*Account, error) {
+func (a *Model) GetAllByUserID(ctx context.Context, user_id int64) ([]*Account, error) {
 	query := `
 	SELECT id, user_id, balance
 	FROM accounts
+	WHERE user_id = $1
 	ORDER BY id ASC
 	`
 
-	rows, err := a.DB.QueryContext(ctx, query)
+	rows, err := a.DB.QueryContext(ctx, query, user_id)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +186,7 @@ func (m *Model) Deposit(ctx context.Context, id, user_id, amount int64) (*Accoun
 	return account, nil
 }
 
-func (m *Model) Withdraw(ctx context.Context, id, user_id, amount int64) (*Account, error) {
+func (m *Model) Withdraw(ctx context.Context, id, userID, amount int64) (*Account, error) {
 	if amount <= 0 {
 		return nil, apperr.Field(
 			apperr.CodeValidationFailed,
@@ -203,23 +204,39 @@ func (m *Model) Withdraw(ctx context.Context, id, user_id, amount int64) (*Accou
 	`
 
 	var account Account
-	err := m.DB.QueryRowContext(ctx, query, amount, id, user_id).Scan(
-		&account.ID,
-		&account.UserID,
-		&account.Balance,
-		&account.UpdatedAt,
-		&account.Version,
-	)
+	err := m.execInTx(ctx, func(tx *sql.Tx) error {
+		var balance int64
+
+		err := tx.QueryRowContext(ctx, `
+			SELECT balance
+			FROM accounts
+			WHERE id = $1 AND user_id = $2
+			FOR UPDATE
+		`, id, userID).Scan(&balance)
+
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return apperr.New(apperr.CodeRecordNotFound)
+			}
+
+			return err
+		}
+
+		if balance < amount {
+			return apperr.New(apperr.CodeInsufficientBalance)
+		}
+
+		return tx.QueryRowContext(ctx, query, amount, id, userID).Scan(
+			&account.ID,
+			&account.UserID,
+			&account.Balance,
+			&account.UpdatedAt,
+			&account.Version,
+		)
+
+	})
 
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			var exists bool
-			checkErr := m.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = $1)", id).Scan(&exists)
-			if checkErr == nil && exists {
-				return nil, apperr.New(apperr.CodeInsufficientBalance)
-			}
-			return nil, apperr.New(apperr.CodeRecordNotFound)
-		}
 		return nil, err
 	}
 
@@ -227,6 +244,13 @@ func (m *Model) Withdraw(ctx context.Context, id, user_id, amount int64) (*Accou
 }
 
 func (m *Model) Transfer(ctx context.Context, userID, from, to, amount int64) (*Account, *Account, error) {
+	if amount <= 0 {
+		return nil, nil, apperr.Field(
+			apperr.CodeValidationFailed,
+			"amount", "must be greater than 0",
+		)
+	}
+
 	if from == to {
 		return nil, nil, apperr.New(apperr.CodeSameAccountTransfer)
 	}
@@ -296,28 +320,37 @@ func (m *Model) Transfer(ctx context.Context, userID, from, to, amount int64) (*
 
 		debitQuery := `
 			UPDATE accounts
-			SET balance = balance - $1
+			SET balance = balance - $1,
+				updated_at = NOW(),
+				version = version + 1
 			WHERE id = $2
-			RETURNING id, balance, updated_at
+			RETURNING id,  user_id, balance, updated_at, version
 		`
 		if err := tx.QueryRowContext(ctx, debitQuery, amount, from).Scan(
 			&sender.ID,
+			&sender.UserID,
 			&sender.Balance,
 			&sender.UpdatedAt,
+			&sender.Version,
 		); err != nil {
 			return err
 		}
 
 		creditQuery := `
 			UPDATE accounts
-			SET balance = balance + $1
+			SET balance = balance + $1,
+				updated_at = NOW(),
+				version = version + 1
 			WHERE id = $2
-			RETURNING id, balance, updated_at
+			RETURNING id, user_id, balance, updated_at, version
+
 		`
 		if err := tx.QueryRowContext(ctx, creditQuery, amount, to).Scan(
 			&receiver.ID,
+			&receiver.UserID,
 			&receiver.Balance,
 			&receiver.UpdatedAt,
+			&receiver.Version,
 		); err != nil {
 			return err
 		}
