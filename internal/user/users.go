@@ -88,6 +88,25 @@ func ValidateUser(v *validator.Validator, user *User) {
 	}
 }
 
+func (m *Model) execInTx(ctx context.Context, fn func(tx *sql.Tx) error) (err error) {
+	tx, err := m.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+
+	defer func() {
+		if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+			err = errors.Join(err, rbErr)
+		}
+	}()
+
+	if err = fn(tx); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
 func (m *Model) Insert(user *User) error {
 	query := `
 	INSERT INTO users (name, email, password_hash, activated)
@@ -164,70 +183,68 @@ func (m *Model) GetByEmail(email string) (*User, error) {
 }
 
 func (m *Model) Update(ctx context.Context, user *User) error {
+	err := m.execInTx(ctx, func(tx *sql.Tx) error {
+		var (
+			err              error
+			currentVersion   int
+			currentUpdatedAt time.Time
+			unchanged        bool
+		)
 
-	tx, err := m.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var (
-		currentVersion   int
-		currentUpdatedAt time.Time
-		unchanged        bool
-	)
-
-	err = tx.QueryRowContext(ctx, `
-		SELECT version, updated_at,
-		       (name, email, password_hash, activated)
-		       IS NOT DISTINCT FROM ($2, $3, $4, $5) AS unchanged
-		FROM users
-		WHERE id = $1
-		FOR UPDATE
-	`, user.ID, user.Name, user.Email, user.Password.hash, user.Activated).Scan(
-		&currentVersion, &currentUpdatedAt, &unchanged,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return apperr.New(apperr.CodeRecordNotFound)
-		}
-		return err
-	}
-
-	if currentVersion != user.Version {
-		return apperr.New(apperr.CodeEditConflict)
-	}
-
-	if unchanged {
-		user.UpdatedAt = currentUpdatedAt
-		user.Version = currentVersion
-		return nil
-	}
-
-	err = tx.QueryRowContext(ctx, `
-		UPDATE users
-		SET name = $1, email = $2, password_hash = $3, activated = $4,
-		    updated_at = NOW(), version = version + 1
-		WHERE id = $5 AND version = $6
-		RETURNING updated_at, version
-	`, user.Name, user.Email, user.Password.hash, user.Activated, user.ID, user.Version).Scan(
-		&user.UpdatedAt, &user.Version,
-	)
-	if err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-			if pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
-				return apperr.Field(apperr.CodeDuplicateEmail, "email",
-					"a user with this email address already exists")
+		err = tx.QueryRowContext(ctx, `
+			SELECT version, updated_at,
+			       (name, email, password_hash, activated)
+			       IS NOT DISTINCT FROM ($2, $3, $4, $5) AS unchanged
+			FROM users
+			WHERE id = $1
+			FOR UPDATE
+		`, user.ID, user.Name, user.Email, user.Password.hash, user.Activated).Scan(
+			&currentVersion, &currentUpdatedAt, &unchanged,
+		)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return apperr.New(apperr.CodeRecordNotFound)
 			}
 			return err
 		}
-		if errors.Is(err, sql.ErrNoRows) {
+
+		if currentVersion != user.Version {
 			return apperr.New(apperr.CodeEditConflict)
 		}
-		return err
-	}
 
-	return tx.Commit()
+		if unchanged {
+			user.UpdatedAt = currentUpdatedAt
+			user.Version = currentVersion
+			return nil
+		}
+
+		err = tx.QueryRowContext(ctx, `
+			UPDATE users
+			SET name = $1, email = $2, password_hash = $3, activated = $4,
+			    updated_at = NOW(), version = version + 1
+			WHERE id = $5 AND version = $6
+			RETURNING updated_at, version
+		`, user.Name, user.Email, user.Password.hash, user.Activated, user.ID, user.Version).Scan(
+			&user.UpdatedAt, &user.Version,
+		)
+
+		if err != nil {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+				if pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
+					return apperr.Field(apperr.CodeDuplicateEmail, "email",
+						"a user with this email address already exists")
+				}
+				return err
+			}
+			if errors.Is(err, sql.ErrNoRows) {
+				return apperr.New(apperr.CodeEditConflict)
+			}
+			return err
+		}
+		return nil
+	})
+
+	return err
 }
 
 func (m *Model) GetForToken(tokenScope, tokenPlaintext string) (*User, error) {
