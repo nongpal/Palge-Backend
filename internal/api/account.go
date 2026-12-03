@@ -11,18 +11,19 @@ import (
 )
 
 func (app *Application) createAccountHandler(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		InitialBalance int64 `json:"initial_balance"`
-	}
+	// // Deprecated! or maybe move to somewhere else without initial balance!
+	// var input struct {
+	// 	InitialBalance int64 `json:"initial_balance"`
+	// }
 
-	err := app.readJSON(w, r, &input)
-	if err != nil {
-		app.writeError(w, r, apperr.Wrap(apperr.CodeInvalidRequest, err))
-		return
-	}
+	// err := app.readJSON(w, r, &input)
+	// if err != nil {
+	// 	app.writeError(w, r, apperr.Wrap(apperr.CodeInvalidRequest, err))
+	// 	return
+	// }
 
 	acc := &account.Account{
-		Balance: input.InitialBalance,
+		//Balance: input.InitialBalance,
 		UserID:  app.contextGetUser(r).ID,
 	}
 
@@ -35,7 +36,8 @@ func (app *Application) createAccountHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err = app.accounts.Insert(r.Context(), acc); err != nil {
+	err := app.accounts.Insert(r.Context(), acc)
+	if err != nil {
 		app.writeError(w, r, err)
 		return
 	}

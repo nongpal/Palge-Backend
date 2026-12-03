@@ -163,43 +163,71 @@ func (m *Model) GetByEmail(email string) (*User, error) {
 	return &user, nil
 }
 
-func (m *Model) Update(user *User) error {
-	query := `
-		UPDATE users
-		SET name = $1, email = $2, password_hash = $3, activated = $4, updated_at = NOW(), version = version + 1
-		WHERE id = $5 AND version = $6
-		RETURNING updated_at, version`
+func (m *Model) Update(ctx context.Context, user *User) error {
 
-	args := []any{
-		user.Name,
-		user.Email,
-		user.Password.hash,
-		user.Activated,
-		user.ID,
-		user.Version,
+	tx, err := m.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
+	defer tx.Rollback()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	err := m.DB.QueryRowContext(ctx, query, args...).Scan(
-		&user.UpdatedAt,
-		&user.Version,
+	var (
+		currentVersion   int
+		currentUpdatedAt time.Time
+		unchanged        bool
 	)
 
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		if pgErr.Code == "23505" &&
-			pgErr.ConstraintName == "users_email_key" {
-			return apperr.Field(apperr.CodeDuplicateEmail, "email", "a user with this email address already exists")
+	err = tx.QueryRowContext(ctx, `
+		SELECT version, updated_at,
+		       (name, email, password_hash, activated)
+		       IS NOT DISTINCT FROM ($2, $3, $4, $5) AS unchanged
+		FROM users
+		WHERE id = $1
+		FOR UPDATE
+	`, user.ID, user.Name, user.Email, user.Password.hash, user.Activated).Scan(
+		&currentVersion, &currentUpdatedAt, &unchanged,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return apperr.New(apperr.CodeRecordNotFound)
 		}
 		return err
 	}
 
-	if errors.Is(err, sql.ErrNoRows) {
+	if currentVersion != user.Version {
 		return apperr.New(apperr.CodeEditConflict)
 	}
 
-	return nil
+	if unchanged {
+		user.UpdatedAt = currentUpdatedAt
+		user.Version = currentVersion
+		return nil
+	}
+
+	err = tx.QueryRowContext(ctx, `
+		UPDATE users
+		SET name = $1, email = $2, password_hash = $3, activated = $4,
+		    updated_at = NOW(), version = version + 1
+		WHERE id = $5 AND version = $6
+		RETURNING updated_at, version
+	`, user.Name, user.Email, user.Password.hash, user.Activated, user.ID, user.Version).Scan(
+		&user.UpdatedAt, &user.Version,
+	)
+	if err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+			if pgErr.Code == "23505" && pgErr.ConstraintName == "users_email_key" {
+				return apperr.Field(apperr.CodeDuplicateEmail, "email",
+					"a user with this email address already exists")
+			}
+			return err
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return apperr.New(apperr.CodeEditConflict)
+		}
+		return err
+	}
+
+	return tx.Commit()
 }
 
 func (m *Model) GetForToken(tokenScope, tokenPlaintext string) (*User, error) {
