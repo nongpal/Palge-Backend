@@ -115,7 +115,7 @@ func (app *Application) depositHandler(w http.ResponseWriter, r *http.Request) {
 
 	user := app.contextGetUser(r)
 
-	account, err := app.accounts.Deposit(
+	account, err := app.transaction.Deposit(
 		r.Context(),
 		id,
 		user.ID,
@@ -179,7 +179,7 @@ func (app *Application) withdrawHandler(w http.ResponseWriter, r *http.Request) 
 
 	user := app.contextGetUser(r)
 
-	account, err := app.accounts.Withdraw(r.Context(), id, user.ID, input.Amount)
+	account, err := app.transaction.Withdraw(r.Context(), id, user.ID, input.Amount)
 	if err != nil {
 		app.recordAuditLog(r, &audit.AuditLog{
 			UserID:     &user.ID,
@@ -233,7 +233,7 @@ func (app *Application) transferHandler(w http.ResponseWriter, r *http.Request) 
 
 	user := app.contextGetUser(r)
 
-	sender, receiver, err := app.accounts.Transfer(r.Context(), user.ID, input.From, input.To, input.Amount)
+	sender, receiver, err := app.transaction.Transfer(r.Context(), user.ID, input.From, input.To, input.Amount)
 	if err != nil {
 		app.recordAuditLog(r, &audit.AuditLog{
 			UserID:     &user.ID,

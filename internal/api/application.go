@@ -12,6 +12,7 @@ import (
 	"github.com/nongpal/Palge-Backend/internal/mailer"
 	"github.com/nongpal/Palge-Backend/internal/permission"
 	"github.com/nongpal/Palge-Backend/internal/token"
+	"github.com/nongpal/Palge-Backend/internal/transaction"
 	"github.com/nongpal/Palge-Backend/internal/user"
 )
 
@@ -23,6 +24,7 @@ type Application struct {
 	logger      *slog.Logger
 	db          *sql.DB
 	accounts    account.Model
+	transaction transaction.Model
 	users       user.Model
 	tokens      token.Model
 	permissions permission.Model
@@ -50,6 +52,7 @@ func NewApplication(cfg configs.Config) (*Application, error) {
 		logger:      logger,
 		db:          db,
 		accounts:    account.Model{DB: db},
+		transaction: transaction.Model{DB: db},
 		users:       user.Model{DB: db},
 		tokens:      token.Model{DB: db},
 		permissions: permission.Model{DB: db},
