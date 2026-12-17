@@ -7,45 +7,53 @@ import (
 	"github.com/nongpal/Palge-Backend/internal/account"
 	"github.com/nongpal/Palge-Backend/internal/apperr"
 	"github.com/nongpal/Palge-Backend/internal/audit"
+	"github.com/nongpal/Palge-Backend/internal/domain"
+	"github.com/nongpal/Palge-Backend/internal/usecase"
 	"github.com/nongpal/Palge-Backend/internal/validator"
 )
 
+type AccountHandler struct {
+	uc usecase.AccountUsecase
+}
+
+type AccountResponse struct {
+	ID      int64 `json:"id"`
+	UserID  int64 `json:"user_id"`
+	Balance int64 `json:"balance"`
+	// Status  string `json:"status"` // ini perlu diekspos? kalau iya, kapan?
+}
+
+func toAccountResp(acc *domain.Account) AccountResponse {
+	return AccountResponse{
+		ID:      acc.ID,
+		UserID:  acc.UserID,
+		Balance: acc.Balance,
+	}
+}
+
+func toAccountResponses(accounts []*domain.Account) []AccountResponse {
+	resps := make([]AccountResponse, 0, len(accounts))
+	for _, a := range accounts {
+		resps = append(resps, toAccountResp(a))
+	}
+
+	return resps
+}
+
 func (app *Application) createAccountHandler(w http.ResponseWriter, r *http.Request) {
-	// // Deprecated! or maybe move to somewhere else without initial balance!
-	// var input struct {
-	// 	InitialBalance int64 `json:"initial_balance"`
-	// }
+	actorID := app.contextGetUser(r).ID
 
-	// err := app.readJSON(w, r, &input)
-	// if err != nil {
-	// 	app.writeError(w, r, apperr.Wrap(apperr.CodeInvalidRequest, err))
-	// 	return
-	// }
-
-	acc := &account.Account{
-		//Balance: input.InitialBalance,
-		UserID:  app.contextGetUser(r).ID,
-	}
-
-	v := validator.New()
-
-	account.ValidateAccount(v, acc)
-
-	if !v.Valid() {
-		app.writeError(w, r, apperr.WithFields(apperr.CodeValidationFailed, v.Errors))
-		return
-	}
-
-	err := app.accounts.Insert(r.Context(), acc)
+	newAccount, err := app.accountUC.Create(r.Context(), actorID)
 	if err != nil {
 		app.writeError(w, r, err)
 		return
 	}
 
+	resp := toAccountResp(newAccount)
 	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprintf("/v1/accounts/%d", acc.ID))
+	headers.Set("Location", fmt.Sprintf("/v1/accounts/%d", newAccount.ID))
 
-	err = app.writeJSON(w, http.StatusCreated, envelope{"account": acc}, headers)
+	err = app.writeJSON(w, http.StatusCreated, envelope{"account": resp}, headers)
 
 	if err != nil {
 		app.writeError(w, r, err)
@@ -53,14 +61,16 @@ func (app *Application) createAccountHandler(w http.ResponseWriter, r *http.Requ
 }
 
 func (app *Application) listAccountHandler(w http.ResponseWriter, r *http.Request) {
-	accounts, err := app.accounts.GetAllByUserID(r.Context(), app.contextGetUser(r).ID)
+	actorID := app.contextGetUser(r).ID
+	accounts, err := app.accountUC.List(r.Context(), actorID)
 	if err != nil {
 		app.writeError(w, r, err)
 		return
 	}
 
+	resp := toAccountResponses(accounts)
 	err = app.writeJSON(w, http.StatusOK, envelope{
-		"account": accounts,
+		"account": resp,
 	}, nil)
 
 	if err != nil {
@@ -69,25 +79,28 @@ func (app *Application) listAccountHandler(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *Application) showAccountHandler(w http.ResponseWriter, r *http.Request) {
-	id, err := app.readIDParam(r)
+	accountID, err := app.readIDParam(r)
 	if err != nil {
 		app.writeError(w, r, apperr.Wrap(apperr.CodeInvalidRequest, err))
 		return
 	}
 
-	user := app.contextGetUser(r)
-	account, err := app.accounts.Get(r.Context(), id, user.ID)
+	actorID := app.contextGetUser(r).ID
+	account, err := app.accountUC.Get(r.Context(), accountID, actorID)
 	if err != nil {
 		app.writeError(w, r, err)
 		return
 	}
 
-	err = app.writeJSON(w, http.StatusOK, envelope{"account": account}, nil)
+	resp := toAccountResp(account)
+	err = app.writeJSON(w, http.StatusOK, envelope{"account": resp}, nil)
 	if err != nil {
 		app.writeError(w, r, err)
 	}
 }
 
+// START
+// THESE `MoneyFunds` handler responsibility
 func (app *Application) depositHandler(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Amount int64 `json:"amount"`
@@ -220,6 +233,9 @@ func (app *Application) transferHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// bussiness logic (START)
+	// validate soucre and destiny accounts
+	// validate the amount
 	v := validator.New()
 	account.ValidateAmount(v, input.Amount)
 	v.Check(input.From > 0, "from", "must be a valid account ID")
@@ -230,6 +246,7 @@ func (app *Application) transferHandler(w http.ResponseWriter, r *http.Request) 
 		app.writeError(w, r, apperr.WithFields(apperr.CodeValidationFailed, v.Errors))
 		return
 	}
+	// bussiness logic (END)
 
 	user := app.contextGetUser(r)
 
@@ -266,3 +283,4 @@ func (app *Application) transferHandler(w http.ResponseWriter, r *http.Request) 
 		app.writeError(w, r, err)
 	}
 }
+// END
