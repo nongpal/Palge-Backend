@@ -7,12 +7,14 @@ import (
 	"sync"
 
 	"github.com/nongpal/Palge-Backend/internal/account"
+	"github.com/nongpal/Palge-Backend/internal/adapter/postgres"
 	"github.com/nongpal/Palge-Backend/internal/audit"
 	"github.com/nongpal/Palge-Backend/internal/configs"
 	"github.com/nongpal/Palge-Backend/internal/mailer"
 	"github.com/nongpal/Palge-Backend/internal/permission"
 	"github.com/nongpal/Palge-Backend/internal/token"
 	"github.com/nongpal/Palge-Backend/internal/transaction"
+	"github.com/nongpal/Palge-Backend/internal/usecase"
 	"github.com/nongpal/Palge-Backend/internal/user"
 )
 
@@ -23,7 +25,10 @@ type Application struct {
 	rateLimiter *RateLimiter
 	logger      *slog.Logger
 	db          *sql.DB
-	accounts    account.Model
+
+	accounts  account.Model // will be deprecated
+	accountUC *usecase.AccountUsecase
+
 	transaction transaction.Model
 	users       user.Model
 	tokens      token.Model
@@ -46,12 +51,16 @@ func NewApplication(cfg configs.Config) (*Application, error) {
 		return nil, err
 	}
 
+	accRepo := postgres.NewAccountRepository(db)
+	accUc := usecase.NewAccountUsecase(accRepo)
+
 	app := &Application{
 		cfg:         cfg,
 		rateLimiter: NewRateLimiter(cfg.Limiter.RPS, cfg.Limiter.Burst),
 		logger:      logger,
 		db:          db,
 		accounts:    account.Model{DB: db},
+		accountUC:   accUc,
 		transaction: transaction.Model{DB: db},
 		users:       user.Model{DB: db},
 		tokens:      token.Model{DB: db},
@@ -63,5 +72,5 @@ func NewApplication(cfg configs.Config) (*Application, error) {
 }
 
 func (app *Application) Close() error {
-	return app.accounts.DB.Close()
+	return app.db.Close()
 }
