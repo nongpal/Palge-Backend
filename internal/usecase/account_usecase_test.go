@@ -2,44 +2,119 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/nongpal/Palge-Backend/internal/apperr"
 	"github.com/nongpal/Palge-Backend/internal/domain"
 )
 
-type fakeAccountRepo struct {
-	accountInput *domain.Account
-	idInput      int64
-	userIDInput  int64
+var fakeInternalDBError error = errors.New("fake internal DB error (500)")
 
-	errReturn         error
-	accountReturn     *domain.Account
-	accountListReturn []*domain.Account
+type fakeAccountRepo struct {
+	// Record input value
+	createInput *domain.Account
+	getID       int64
+	getUserID   int64
+	listUserID  int64
 
 	createCount int
 	getCount    int
 	listCount   int
+
+	// Configured return value
+	createErr error
+	getAcc    *domain.Account
+	getErr    error
+	listAcc   []*domain.Account
+	listErr   error
 }
 
 func (f *fakeAccountRepo) Create(ctx context.Context, account *domain.Account) error {
 	f.createCount++
-	f.accountInput = account
-	return nil
+	f.createInput = account
+	return f.createErr
 }
 
 func (f *fakeAccountRepo) GetByIDForUser(ctx context.Context, id, userID int64) (*domain.Account, error) {
 	f.getCount++
-	f.accountReturn = f.accountInput
-	return f.accountReturn, nil
+	f.getID = id
+	f.getUserID = userID
+
+	return f.getAcc, f.getErr
 }
 
 func (f *fakeAccountRepo) ListByUserID(ctx context.Context, userID int64) ([]*domain.Account, error) {
 	f.listCount++
-	return nil, nil
+	f.listUserID = userID
+	return f.listAcc, f.listErr
+}
+
+func assertEqual[T comparable](t *testing.T, want T, got T) {
+	t.Helper()
+	if got != want {
+		t.Errorf("want %v, got %v", want, got)
+	}
+}
+
+func assertErr(t *testing.T, want, got error) {
+	t.Helper()
+	if want == nil && got != nil {
+		t.Errorf("expect no error")
+	}
+
+	if want != nil && !errors.Is(want, got) {
+		t.Errorf("expect error = %v, got %v", want, got)
+	}
+}
+
+func requireNotNil[T any](t *testing.T, v *T) {
+	t.Helper()
+	if v == nil {
+		t.Fatal("value is nil")
+	}
 }
 
 func TestAccountUsecase(t *testing.T) {
+	// NewAccountUsecase()
+	t.Run("panic in account usecase constructor when port accountrepo is nil", onPanicNilAccountUsecase)
+	t.Run("no panic when account usecase constructor not nil", noPanicNotNilAccountUsecase)
+
+	// usecase.Create()
 	t.Run("account creation", validAccountCreation)
+	t.Run("simply simulate internal error from DB", createWithInternalError)
+	t.Run("zero value user_id passed to create", zeroUserIDArgsCreate)
+
+	// usecase.Get()
+	t.Run("account get", validAccountGet)
+	t.Run("get account by ID that ID does not exist", nonExistenAccountID)
+	t.Run("paranoid testing that will be failed if the input args are swapped", paranoidGetArgsTest)
+
+	// usecase.Show()
+	t.Run("account list", validAccountListing)
+}
+
+func onPanicNilAccountUsecase(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Errorf("Account Usecase constructor should be panic")
+		}
+	}()
+
+	_ = NewAccountUsecase(nil)
+}
+
+func noPanicNotNilAccountUsecase(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r != nil {
+			t.Errorf("Account Usecase constructor should not be panic")
+		}
+	}()
+
+	repo := &fakeAccountRepo{}
+	_ = NewAccountUsecase(repo)
 }
 
 func validAccountCreation(t *testing.T) {
@@ -49,27 +124,98 @@ func validAccountCreation(t *testing.T) {
 	uc := NewAccountUsecase(repo)
 
 	acc, err := uc.Create(ctx, uID)
-	if err != nil {
-		t.Errorf("Expected `succeed`, got err = %v", err)
-	}
+	requireNotNil(t, acc)
+	assertErr(t, repo.createErr, err)
+	assertEqual(t, uID, acc.UserID)
+	assertEqual(t, 0, acc.Balance)
+	assertEqual(t, domain.StatusActive, acc.Status)
 
-	if acc == nil {
-		t.Error("Expected `accounts`, not nil")
-	}
-
-	if uID != acc.UserID {
-		t.Errorf("Expected = %d, got %d", uID, acc.UserID)
-	}
-
-	if acc.Balance != 0 {
-		t.Errorf("[balance] Expected: %d, got %d", 0, acc.Balance)
-	}
-
-	if acc.Status != domain.StatusActive {
-		t.Errorf("[status] Expected: %v, got %v", domain.StatusActive, acc.Status)
-	}
-
-	if repo.createCount != 1 {
-		t.Errorf("[repo.createCount] Expected: %d, got %d", 1, repo.createCount)
-	}
+	assertEqual(t, 1, repo.createCount)
+	assertEqual(t, acc, repo.createInput)
 }
+
+func createWithInternalError(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeAccountRepo{
+		createErr: fakeInternalDBError,
+	}
+	uc := NewAccountUsecase(repo)
+
+	acc, err := uc.Create(ctx, 42)
+	assertErr(t, fakeInternalDBError, err)
+	assertEqual(t, nil, acc)
+	assertEqual(t, 1, repo.createCount)
+}
+
+func zeroUserIDArgsCreate(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeAccountRepo{
+		createErr: domain.ErrInvalidID,
+	}
+	uc := NewAccountUsecase(repo)
+	acc, err := uc.Create(ctx, 0)
+	assertErr(t, repo.createErr, err)
+	assertEqual(t, nil, acc)
+	assertEqual(t, 0, repo.createCount) // being checked before invoking repo Create
+}
+
+func validAccountGet(t *testing.T) {
+	want := &domain.Account{
+		ID:     10,
+		UserID: 1,
+		Status: domain.StatusActive,
+	}
+	repo := &fakeAccountRepo{getAcc: want}
+
+	ctx := context.Background()
+	uc := NewAccountUsecase(repo)
+
+	acc, err := uc.Get(ctx, want.ID, want.UserID)
+	assertErr(t, repo.getErr, err)
+	assertEqual(t, want.UserID, acc.UserID)
+	assertEqual(t, want.ID, acc.ID)
+	assertEqual(t, want.Balance, acc.Balance)
+	assertEqual(t, want.Status, acc.Status)
+
+	assertEqual(t, 1, repo.getCount)
+	assertEqual(t, want.ID, repo.getID)
+	assertEqual(t, want.UserID, repo.getUserID)
+}
+
+func nonExistenAccountID(t *testing.T) {
+	ctx := context.Background()
+	want := &domain.Account{
+		ID:     10,
+		UserID: 1,
+		Status: domain.StatusActive,
+	}
+
+	repo := &fakeAccountRepo{
+		getAcc: want,
+		getErr: apperr.New(apperr.CodeRecordNotFound),
+	}
+	uc := NewAccountUsecase(repo)
+
+	got, err := uc.Get(ctx, 999, 1)
+	assertErr(t, repo.getErr, err)
+	assertEqual(t, nil, got)
+	assertEqual(t, 999, repo.getID)
+	assertEqual(t, 1, repo.getUserID)
+}
+
+func paranoidGetArgsTest(t *testing.T) {
+	ctx := context.Background()
+	want := &domain.Account{
+		ID:     42,
+		UserID: 9,
+		Status: domain.StatusActive,
+	}
+	repo := &fakeAccountRepo{getAcc: want}
+	uc := NewAccountUsecase(repo)
+
+	_, _ = uc.Get(ctx, 42, 9)
+	assertEqual(t, want.ID, repo.getID)
+	assertEqual(t, want.UserID, repo.getUserID)
+
+}
+func validAccountListing(t *testing.T) {}
