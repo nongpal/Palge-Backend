@@ -19,6 +19,10 @@ func NewAccountUsecase(accounts port.AccountRepository) *AccountUsecase {
 }
 
 func (u *AccountUsecase) Create(ctx context.Context, userID int64) (*domain.Account, error) {
+	if userID <= 0 {
+		return nil, domain.ErrInvalidID
+	}
+	
 	account := &domain.Account{
 		UserID:  userID,
 		Balance: 0,
@@ -40,7 +44,6 @@ func (u *AccountUsecase) Get(ctx context.Context, accountID, userID int64) (*dom
 }
 
 func (u *AccountUsecase) List(ctx context.Context, userID int64) ([]*domain.Account, error) {
-	// TODO: orchestrasi list account milik user.
 	accounts, err := u.accounts.ListByUserID(ctx, userID)
 	if err != nil {
 		return nil, err
