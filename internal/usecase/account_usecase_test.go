@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/nongpal/Palge-Backend/internal/apperr"
@@ -63,7 +64,7 @@ func assertErr(t *testing.T, want, got error) {
 		t.Errorf("expect no error")
 	}
 
-	if want != nil && !errors.Is(want, got) {
+	if want != nil && !errors.Is(got, want) {
 		t.Errorf("expect error = %v, got %v", want, got)
 	}
 }
@@ -92,6 +93,8 @@ func TestAccountUsecase(t *testing.T) {
 
 	// usecase.Show()
 	t.Run("account list", validAccountListing)
+	t.Run("returns a zero list of a user's accounts if user doesn't have any account", zeroReturnedShowValue)
+	t.Run("the user does not exist for but i've passed non existing user id to simulate it does not exist", userHasNotExistInShow)
 }
 
 func onPanicNilAccountUsecase(t *testing.T) {
@@ -218,4 +221,89 @@ func paranoidGetArgsTest(t *testing.T) {
 	assertEqual(t, want.UserID, repo.getUserID)
 
 }
-func validAccountListing(t *testing.T) {}
+func validAccountListing(t *testing.T) {
+	ctx := context.Background()
+	IDs := []int64{1, 2}
+	want := []*domain.Account{
+		// first account
+		{
+			ID:     IDs[0],
+			UserID: 1,
+			Status: domain.StatusActive,
+		},
+
+		// second account
+		{
+			ID:     IDs[1],
+			UserID: 1,
+			Status: domain.StatusActive,
+		},
+	}
+
+	repo := &fakeAccountRepo{
+		listAcc: want,
+	}
+
+	uc := NewAccountUsecase(repo)
+
+	got, err := uc.List(ctx, 1)
+	assertErr(t, repo.listErr, err)
+
+	for i, _ := range IDs {
+		assertEqual(t, want[i].UserID, got[i].UserID)
+		assertEqual(t, want[i].ID, got[i].ID)
+		assertEqual(t, want[i].Balance, got[i].Balance)
+		assertEqual(t, want[i].Status, got[i].Status)
+		assertEqual(t, want[i].UserID, repo.listUserID)
+	}
+
+	assertEqual(t, 1, repo.listCount)
+}
+
+func zeroReturnedShowValue(t *testing.T) {
+	ctx := context.Background()
+	var want []*domain.Account
+
+	repo := &fakeAccountRepo{listAcc: want}
+	uc := NewAccountUsecase(repo)
+
+	got, err := uc.List(ctx, 99) // assume user id with id: `1` is exist :D
+	assertErr(t, nil, err)
+	assertEqual(t, 1, repo.listCount)
+	assertEqual(t, 99, repo.listUserID)
+	assertEqual(t, 0, len(got))
+	if !slices.Equal(got, want) {
+		t.Errorf("expected want = %v, got %v", want, got)
+	}
+}
+
+func userHasNotExistInShow(t *testing.T) {
+	ctx := context.Background()
+	var exactUID int64 = 1
+	want := []*domain.Account{
+		{
+			ID:     36,
+			UserID: exactUID,
+			Status: domain.StatusActive,
+		},
+		{
+			ID:     37,
+			UserID: exactUID,
+			Status: domain.StatusActive,
+		},
+	}
+
+	repo := &fakeAccountRepo{
+		listAcc: want,
+		listErr: apperr.New(apperr.CodeRecordNotFound),
+	}
+
+	uc := NewAccountUsecase(repo)
+
+	got, err := uc.List(ctx, 9)
+	requireNotNil(t, &err)
+	assertErr(t, repo.listErr, err)
+	assertEqual(t, 0, len(got))
+	assertEqual(t, 9, repo.listUserID)
+	assertEqual(t, 1, repo.listCount)
+}
