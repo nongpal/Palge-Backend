@@ -19,9 +19,6 @@ func NewAccountUsecase(accounts port.AccountRepository) *AccountUsecase {
 }
 
 func (u *AccountUsecase) Create(ctx context.Context, userID int64) (*domain.Account, error) {
-	if userID <= 0 {
-		return nil, domain.ErrInvalidID
-	}
 	
 	account := &domain.Account{
 		UserID:  userID,
