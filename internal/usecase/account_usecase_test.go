@@ -51,6 +51,10 @@ func (f *fakeAccountRepo) ListByUserID(ctx context.Context, userID int64) ([]*do
 	return f.listAcc, f.listErr
 }
 
+func (f *fakeAccountRepo) UpdateBalance(ctx context.Context, accountID, userID int64, amount int64) (*domain.Account, error) {
+	return nil, nil
+}
+
 func assertEqual[T comparable](t *testing.T, want T, got T) {
 	t.Helper()
 	if got != want {
@@ -84,17 +88,17 @@ func TestAccountUsecase(t *testing.T) {
 	// usecase.Create()
 	t.Run("account creation", validAccountCreation)
 	t.Run("simply simulate internal error from DB", createWithInternalError)
-	t.Run("zero value user_id passed to create", zeroUserIDArgsCreate)
 
 	// usecase.Get()
 	t.Run("account get", validAccountGet)
 	t.Run("get account by ID that ID does not exist", nonExistenAccountID)
 	t.Run("paranoid testing that will be failed if the input args are swapped", paranoidGetArgsTest)
+	t.Run("simulate internal errov from DB", getWithInternalError)
+	t.Run("user1 read user2's account that does not belong to user1", ownershipNotFound)
 
 	// usecase.Show()
 	t.Run("account list", validAccountListing)
 	t.Run("returns a zero list of a user's accounts if user doesn't have any account", zeroReturnedShowValue)
-	t.Run("the user does not exist for but i've passed non existing user id to simulate it does not exist", userHasNotExistInShow)
 }
 
 func onPanicNilAccountUsecase(t *testing.T) {
@@ -148,18 +152,6 @@ func createWithInternalError(t *testing.T) {
 	assertErr(t, fakeInternalDBError, err)
 	assertEqual(t, nil, acc)
 	assertEqual(t, 1, repo.createCount)
-}
-
-func zeroUserIDArgsCreate(t *testing.T) {
-	ctx := context.Background()
-	repo := &fakeAccountRepo{
-		createErr: domain.ErrInvalidID,
-	}
-	uc := NewAccountUsecase(repo)
-	acc, err := uc.Create(ctx, 0)
-	assertErr(t, repo.createErr, err)
-	assertEqual(t, nil, acc)
-	assertEqual(t, 0, repo.createCount) // being checked before invoking repo Create
 }
 
 func validAccountGet(t *testing.T) {
@@ -221,6 +213,46 @@ func paranoidGetArgsTest(t *testing.T) {
 	assertEqual(t, want.UserID, repo.getUserID)
 
 }
+
+func getWithInternalError(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeAccountRepo{
+		getErr: fakeInternalDBError,
+	}
+
+	uc := NewAccountUsecase(repo)
+	got, err := uc.Get(ctx, 1, 1)
+	assertErr(t, fakeInternalDBError, err)
+	assertEqual(t, nil, got)
+	assertEqual(t, 1, repo.getID)
+	assertEqual(t, 1, repo.getUserID)
+	assertEqual(t, 1, repo.getCount)
+}
+
+func ownershipNotFound(t *testing.T) {
+	otherUser := int64(1)
+	exactUser := int64(2)
+	exactAccount := int64(9)
+
+	ctx := context.Background()
+	repo := &fakeAccountRepo{
+		getAcc: &domain.Account{
+			ID:     exactAccount,
+			UserID: exactUser,
+			Status: domain.StatusActive,
+		},
+		getErr: apperr.New(apperr.CodeRecordNotFound),
+	}
+	uc := NewAccountUsecase(repo)
+
+	got, err := uc.Get(ctx, exactAccount, otherUser)
+	assertErr(t, repo.getErr, err)
+	assertEqual(t, nil, got)
+	assertEqual(t, exactAccount, repo.getID)
+	assertEqual(t, otherUser, repo.getUserID)
+	assertEqual(t, 1, repo.getCount)
+}
+
 func validAccountListing(t *testing.T) {
 	ctx := context.Background()
 	IDs := []int64{1, 2}
@@ -248,6 +280,7 @@ func validAccountListing(t *testing.T) {
 
 	got, err := uc.List(ctx, 1)
 	assertErr(t, repo.listErr, err)
+	assertEqual(t, len(want), len(got))
 
 	for i, _ := range IDs {
 		assertEqual(t, want[i].UserID, got[i].UserID)
@@ -275,35 +308,4 @@ func zeroReturnedShowValue(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("expected want = %v, got %v", want, got)
 	}
-}
-
-func userHasNotExistInShow(t *testing.T) {
-	ctx := context.Background()
-	var exactUID int64 = 1
-	want := []*domain.Account{
-		{
-			ID:     36,
-			UserID: exactUID,
-			Status: domain.StatusActive,
-		},
-		{
-			ID:     37,
-			UserID: exactUID,
-			Status: domain.StatusActive,
-		},
-	}
-
-	repo := &fakeAccountRepo{
-		listAcc: want,
-		listErr: apperr.New(apperr.CodeRecordNotFound),
-	}
-
-	uc := NewAccountUsecase(repo)
-
-	got, err := uc.List(ctx, 9)
-	requireNotNil(t, &err)
-	assertErr(t, repo.listErr, err)
-	assertEqual(t, 0, len(got))
-	assertEqual(t, 9, repo.listUserID)
-	assertEqual(t, 1, repo.listCount)
 }

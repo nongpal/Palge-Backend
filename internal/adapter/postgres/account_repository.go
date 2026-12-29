@@ -11,7 +11,6 @@ import (
 
 // AccountRepository adalah implementasi Postgres untuk port.AccountRepository.
 type AccountRepository struct {
-	// TODO: tentukan dependency DB yang dipakai (mis. *sql.DB / DBTX) tanpa membocorkan detail ke use case.
 	db *sql.DB
 }
 
@@ -116,4 +115,8 @@ func (r *AccountRepository) ListByUserID(ctx context.Context, userID int64) (new
 	}
 
 	return newListAccounts, nil
+}
+
+func (r *AccountRepository) UpdateBalance(ctx context.Context, accountID, userID int64, amount int64) (*domain.Account, error) {
+	return nil, nil
 }
